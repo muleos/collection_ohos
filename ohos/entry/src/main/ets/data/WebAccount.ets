@@ -42,6 +42,8 @@ type AccountListener = (account: WebAccount | null) => void;
 export class WebAccountRepository {
   private file: string = '';
   private account: WebAccount | null = null;
+  private pendingWrite: Promise<void> = Promise.resolve();
+  private savedJson: string = '';
   private listeners: AccountListener[] = [];
 
   async init(context: Context): Promise<void> {
@@ -69,16 +71,31 @@ export class WebAccountRepository {
   /** Input from xhs_account.js; invalid payloads clear the stored account. */
   async update(raw: string): Promise<void> {
     this.account = WebAccountRepository.parse(raw);
-    try {
-      const f = fileIo.openSync(this.file, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(f.fd, this.account === null ? '{}' : JSON.stringify({
-        'userId': this.account.userId, 'nickname': this.account.nickname, 'avatar': this.account.avatar
-      }));
-      fileIo.closeSync(f.fd);
-    } catch (e) {
-    }
+    const json: string = this.account === null ? '{}' : JSON.stringify(this.account);
+    // 页面加载和轮询可能同时返回，按更新顺序写入同一个文件。
+    const write: Promise<void> = this.pendingWrite.then((): Promise<void> => this.persist(json));
+    this.pendingWrite = write;
     for (const listener of this.listeners) {
       listener(this.account);
+    }
+    await write;
+  }
+
+  private async persist(json: string): Promise<void> {
+    if (json === this.savedJson) {
+      return;
+    }
+    this.savedJson = '';
+    try {
+      const file: fileIo.File = await fileIo.open(this.file,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        await fileIo.write(file.fd, json);
+      } finally {
+        await fileIo.close(file);
+      }
+      this.savedJson = json;
+    } catch (e) {
     }
   }
 

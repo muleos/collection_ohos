@@ -946,15 +946,18 @@ export struct MediaViewer {
     }
     this.saving = true;
     try {
-      const file = fileIo.openSync(p, fileIo.OpenMode.READ_ONLY);
-      const buf = new ArrayBuffer(fileIo.statSync(file.fd).size);
-      fileIo.readSync(file.fd, buf);
-      fileIo.closeSync(file.fd);
-      const source = image.createImageSource(buf);
-      const pm = await source.createPixelMap();
-      await source.release();
-      const data = pasteboard.createData(pasteboard.MIMETYPE_PIXELMAP, pm);
-      await pasteboard.getSystemPasteboard().setPasteData(data);
+      const source: image.ImageSource = image.createImageSource(this.fileUri(p));
+      try {
+        const pm: image.PixelMap = await source.createPixelMap();
+        try {
+          const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_PIXELMAP, pm);
+          await pasteboard.getSystemPasteboard().setPasteData(data);
+        } finally {
+          await pm.release();
+        }
+      } finally {
+        await source.release();
+      }
       toast('图片已复制');
     } catch (e) {
       toast('复制失败：' + (e instanceof Error ? e.message : String(e)));

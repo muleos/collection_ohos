@@ -263,9 +263,12 @@ export class MediaSaver {
       out.skipped = true;
       return out;
     }
-    const file = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-    fileIo.writeSync(file.fd, content);
-    fileIo.closeSync(file.fd);
+    const file: fileIo.File = await fileIo.open(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+    try {
+      await fileIo.write(file.fd, content);
+    } finally {
+      await fileIo.close(file);
+    }
     out.uri = uris[0];
     out.name = fileName;
     return out;
