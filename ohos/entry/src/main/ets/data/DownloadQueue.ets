@@ -901,6 +901,20 @@ export class DownloadQueue {
       folders, options, res.mediaId);
   }
 
+  private async readLiveMedia(path: string): Promise<Uint8Array> {
+    const file: fileIo.File = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
+    try {
+      const buffer: ArrayBuffer = new ArrayBuffer((await fileIo.stat(file.fd)).size);
+      const bytesRead: number = await fileIo.read(file.fd, buffer);
+      if (bytesRead !== buffer.byteLength) {
+        throw new Error('Incomplete live photo input');
+      }
+      return new Uint8Array(buffer);
+    } finally {
+      await fileIo.close(file);
+    }
+  }
+
   private async publishLivePhoto(task: DownloadTask, note: ResolvedNote, options: DownloadOptions,
     media: TransferredMedia, res: TaskResource, folders: string[]): Promise<StoredOutput> {
     const plan = JSON.parse(res.refsJson) as string[];
@@ -939,22 +953,23 @@ export class DownloadQueue {
       const videoMedia = await engine.fetch(this.requireContext(), [videoUrl], baseName + '_c_in.mp4',
         options.maxRetries, options.timeoutSeconds, () => {
         }, () => false);
-      const videoSize = fileIo.statSync(videoMedia.path).size;
-      const imgFd = fileIo.openSync(imageMedia.path, fileIo.OpenMode.READ_ONLY);
-      const imgBuf = fileIo.readSync(imgFd.fd, new ArrayBuffer(fileIo.statSync(imageMedia.path).size));
-      fileIo.closeSync(imgFd);
-      const vidFd = fileIo.openSync(videoMedia.path, fileIo.OpenMode.READ_ONLY);
-      const vidBuf = fileIo.readSync(vidFd.fd, new ArrayBuffer(videoSize));
-      fileIo.closeSync(vidFd);
-      const composed = await LivePhotoComposer.compose(new Uint8Array(imgBuf), new Uint8Array(vidBuf),
-        options.livePhotoFormat);
+      const imageBytes: Uint8Array = await this.readLiveMedia(imageMedia.path);
+      const videoBytes: Uint8Array = await this.readLiveMedia(videoMedia.path);
+      const composed = await LivePhotoComposer.compose(imageBytes, videoBytes, options.livePhotoFormat);
       if (composed.outputBytes === null || composed.outputBytes.length === 0) {
         throw new Error('composition failed');
       }
       const outPath = cacheDir + '/' + baseName + '_live.jpg';
-      const outFd = fileIo.openSync(outPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(outFd.fd, composed.outputBytes.buffer as ArrayBuffer);
-      fileIo.closeSync(outFd);
+      const outFile: fileIo.File = await fileIo.open(outPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        const written: number = await fileIo.write(outFile.fd, composed.outputBytes.buffer as ArrayBuffer);
+        if (written !== composed.outputBytes.byteLength) {
+          throw new Error('Incomplete live photo output');
+        }
+      } finally {
+        await fileIo.close(outFile);
+      }
       const jpegType = new MediaFileType('jpg', 'image/jpeg');
       return await MediaSaver.storeArchived(this.requireContext(), outPath, jpegType,
         baseName + '_live.jpg', folders, options, res.mediaId);
